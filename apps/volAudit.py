@@ -37,6 +37,8 @@ abre o banco somente para leitura (mode=ro): nunca cria, migra nem escreve.
 uso:
     python volAudit.py [catalog.db] [-s EEE] [--grace MIN] [-c]
 
+2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
+                  comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  categoria 4 (listado sem recepção) e reenvios, da migração 2
                   (received_at, resends)
 2026.nov  mlabru  imports cls_common.* (pacote do repo cls.common, via
@@ -104,9 +106,6 @@ def arg_parse():
 
     :returns: argparse.Namespace com dbase, station, grace e count
     """
-    # logger
-    M_LOG.debug(">> arg_parse")
-
     # create parser
     lparser = argparse.ArgumentParser(
                  description=f"Audita o catalog.db: {ct.CS_TABLE} (vol_sync) × volumes (volScan).")
@@ -428,9 +427,6 @@ def audit(fs_dbase_path: str, fs_station: str | None = None,
               nº de volumes sintéticos ignorados "synthetic" e a janela
               "window" (min, max) ou None
     """
-    # logger
-    M_LOG.debug(">> audit")
-
     lf_now = ff_now
 
     if lf_now is None:
@@ -567,9 +563,6 @@ def print_report(fdct_result: dict, fb_count: bool = False) -> None:
     :param fdct_result: retorno de audit()
     :param fb_count: True = só as contagens, sem as listas
     """
-    # logger
-    M_LOG.debug(">> print_report")
-
     _print_counts(fdct_result)
 
     if fb_count:
@@ -588,9 +581,6 @@ def main() -> int:
     :returns: 0 em caso de sucesso (com ou sem divergências), 1 se o banco
               não puder ser lido
     """
-    # logger
-    M_LOG.debug(">> main")
-
     # parse args
     largs = arg_parse()
 

@@ -31,6 +31,8 @@ regras:
 uso:
     python volScan.py <catalog.db> --raw-dir <dir> [--raw-dir <dir>...] [--no-sha1]
 
+2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
+                  comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  escala: caminho rápido na fase 1 (índice fullpath -> tamanho
                   numa consulta; arquivo inalterado pulado sem parse_mvol nem
                   consulta), raiz resolvida uma vez e ordenação pela string --
@@ -126,9 +128,6 @@ def arg_parse():
 
     :returns: argparse.Namespace com dbase, raw_dirs e sha1
     """
-    # logger
-    M_LOG.debug(">> arg_parse")
-
     # create parser
     lparser = argparse.ArgumentParser(
                  description="Registra os .mvol encontrados na tabela volumes do catalog.db.")
@@ -157,9 +156,6 @@ def calculate_sha1(fpth_file: pathlib.Path) -> str:
 
     :returns: digest hexadecimal
     """
-    # logger
-    M_LOG.debug(">> calculate_sha1")
-
     lsha1 = hashlib.sha1()
 
     with open(fpth_file, "rb") as lfh:
@@ -187,9 +183,6 @@ def list_mvol_files(flst_dirs: list) -> list:
 
     :returns: lista de pathlib.Path
     """
-    # logger
-    M_LOG.debug(">> list_mvol_files")
-
     llst_files = []
 
     # for all directories...
@@ -321,9 +314,6 @@ def _collect_candidates(fs_dbase_path: str, flst_files: list, fdct_count: dict) 
 
     :returns: lista de CVolumeCandidate a gravar
     """
-    # logger
-    M_LOG.debug(">> _collect_candidates")
-
     llst_candidates = []
 
     # transação de leitura (WAL: não bloqueia escritores)
@@ -396,9 +386,6 @@ def _compute_sha1_for_candidates(flst_candidates: list, fb_sha1: bool,
 
     :returns: lista de CVolumeCandidate com sha1 preenchido
     """
-    # logger
-    M_LOG.debug(">> _compute_sha1_for_candidates")
-
     # sem SHA1: os candidatos seguem como estão (sha1=None)
     if not fb_sha1:
         return list(flst_candidates)
@@ -437,9 +424,6 @@ def _write_candidates(fs_dbase_path: str, flst_candidates: list, fdct_count: dic
 
     :raises sqlite3.Error: falha de banco
     """
-    # logger
-    M_LOG.debug(">> _write_candidates")
-
     with vd.transaction_write(fs_dbase_path) as ldb:
         for lcandidate in flst_candidates:
             lrow = ldb.get_volume(lcandidate.radar, lcandidate.alcance, lcandidate.timestamp)
@@ -486,9 +470,6 @@ def scan(fs_dbase_path: str, flst_dirs: list, fb_sha1: bool = True) -> dict:
 
     :returns: contadores {"inserted", "updated", "skipped", "ignored"}
     """
-    # logger
-    M_LOG.debug(">> scan")
-
     ldct_count = {"inserted": 0, "updated": 0, "skipped": 0, "ignored": 0}
 
     llst_files = list_mvol_files(flst_dirs)
@@ -519,9 +500,6 @@ def main() -> int:
 
     :returns: 0 em sucesso, 1 se a gravação no catalog.db falhar
     """
-    # logger
-    M_LOG.debug(">> main")
-
     # parse args
     largs = arg_parse()
 

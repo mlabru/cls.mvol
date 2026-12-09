@@ -80,7 +80,7 @@ def test_padroes_de_producao():
     lproc = _source({"USER": "fulano"})
 
     assert 0 == lproc.returncode, lproc.stderr
-    assert ["/mnt/usr.L02/fulano/radar",
+    assert ["/mnt/eql/files/fulano/radar",
             "/home/fulano/Public/mvol",
             "/home/fulano/Public/mvol/data/dbase/catalog.db",
             "webpca@172.18.30.153",
