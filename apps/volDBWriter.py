@@ -26,6 +26,8 @@ modos:
   de transferência) que existem em D -- chamado pelo vol_sync.sh depois do
   rsync.
 
+2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
+                  comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  histórico de recepção (migração 2): reenvios contados
                   (resends, last_mtime) e modo --received (received_at)
 2026.nov  mlabru  imports cls_common.* (pacote do repo cls.common, via
@@ -87,9 +89,6 @@ def arg_parse():
 
     :returns: argparse.Namespace com dbase, received e sync_dir
     """
-    # logger
-    M_LOG.debug(">> arg_parse")
-
     # create parser
     lparser = argparse.ArgumentParser(
                  description="Grava no catalog.db as observações "
@@ -184,9 +183,6 @@ def parse_lines(flines) -> list:
 
     :returns: lista de (fullpath, mtime, timestamp)
     """
-    # logger
-    M_LOG.debug(">> parse_lines")
-
     llst_rows = []
 
     for ls_line in flines:
@@ -237,9 +233,6 @@ def write_observations(fs_dbase_path: str, flst_rows: list) -> int:
 
     :returns: número de linhas novas
     """
-    # logger
-    M_LOG.debug(">> write_observations")
-
     # instante da gravação
     ls_now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -321,9 +314,6 @@ def mark_received(fs_dbase_path: str, flst_paths: list, fpth_sync_dir: pathlib.P
 
     :returns: (marcados agora, ausentes no sync-dir)
     """
-    # logger
-    M_LOG.debug(">> mark_received")
-
     ls_now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     llst_present = []
@@ -364,9 +354,6 @@ def main() -> int:
               sido lida), 1 se a listagem tiver caminho absoluto ou se a
               gravação no catalog.db falhar (em --received: só a falha de banco)
     """
-    # logger
-    M_LOG.debug(">> main")
-
     # parse args
     largs = arg_parse()
 

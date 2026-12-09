@@ -10,6 +10,8 @@ catalog.db compartilhado, gravada por volDBWriter.py.
 abre o banco somente para leitura (mode=ro), para nunca criar o arquivo nem
 disputar lock de escrita com vol_sync.sh / monrad.
 
+2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
+                  comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  imports cls_common.* (pacote do repo cls.common, via
                   CLS_PYLIB; antes symlinks de diretório)
 2026.out  mlabru  refatoração para legibilidade: list_observations()
@@ -53,9 +55,6 @@ def arg_parse():
     :returns: argparse.Namespace com dbase, filter, source, limit, reverse
               e count
     """
-    # logger
-    M_LOG.debug(">> arg_parse")
-
     # create parser
     lparser = argparse.ArgumentParser(
                  description=f"Lista o conteúdo da tabela {ct.CS_TABLE} do catalog.db.")
@@ -218,9 +217,6 @@ def list_observations(fs_dbase_path: str, fs_filter: str = None, fs_source: str 
 
     :returns: número de linhas encontradas
     """
-    # logger
-    M_LOG.debug(">> list_observations")
-
     ls_where, llst_params = _build_where_clause(fs_filter, fs_source)
 
     # abre somente para leitura (não cria o arquivo se não existir)
@@ -250,9 +246,6 @@ def main() -> int:
 
     :returns: 0 em caso de sucesso, 1 se o banco/tabela não puder ser lido
     """
-    # logger
-    M_LOG.debug(">> main")
-
     # parse args
     largs = arg_parse()
 

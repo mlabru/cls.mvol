@@ -53,6 +53,8 @@ uso:
                        [--dry-run]
     (pelo menos um de --retain-days e --min-free-gb)
 
+2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
+                  comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  limites da guarda de disco: piso de idade (--disk-min-age-hours,
                   default 6 h) e teto por execução (--disk-max-gb)
 2026.nov  mlabru  guarda de disco (--min-free-gb): apaga os mais antigos quando o
@@ -127,9 +129,6 @@ def arg_parse(flst_argv: list | None = None):
     :returns: argparse.Namespace com dbase, sync_dir, retain_days, max_days,
               min_free_gb, disk_min_age_hours, disk_max_gb e dry_run
     """
-    # logger
-    M_LOG.debug(">> arg_parse")
-
     # create parser
     lparser = argparse.ArgumentParser(
                  description="Apaga os .mvol antigos já convertidos (retenção).")
@@ -542,9 +541,6 @@ def purge(fs_dbase_path: str, fpth_sync_dir: pathlib.Path, ff_retain_days: float
 
     :returns: contadores (CS_*)
     """
-    # logger
-    M_LOG.debug(">> purge")
-
     _check_sync_dir(fpth_sync_dir)
 
     lctr_summary = collections.Counter()
@@ -594,9 +590,6 @@ def main(flst_argv: list | None = None) -> int:
               pôde ser apagado, ou espaço livre ainda abaixo de --min-free-gb
               -- inclusive quando o piso de idade ou o teto impediram)
     """
-    # logger
-    M_LOG.debug(">> main")
-
     # parse args
     largs = arg_parse(flst_argv)
 
