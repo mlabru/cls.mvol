@@ -7,6 +7,8 @@ test_vol_cfg
 testes do vol_cfg.sh (carregado pelo vol_sync.sh com VOL_SYNC_NO_MAIN=true):
 padrões de produção, override pelo ambiente e trava CLS_ENV=test
 
+2026.dez  mlabru  padrões com o nome novo (VOL_PATH ~/Public/cls.mvol), como no
+                  vol_cfg.sh
 2026.nov  mlabru  CLS_LIB obrigatória: sem ela, erro com a causa
 2026.nov  mlabru  cls.env (CLS_ENV_FILE) e CLS_LIB; MET_ENV/MET_TST_ROOT (nomes
                   antigos) ainda travam; ambiente limpo também de CLS_*
@@ -81,8 +83,8 @@ def test_padroes_de_producao():
 
     assert 0 == lproc.returncode, lproc.stderr
     assert ["/mnt/eql/files/fulano/radar",
-            "/home/fulano/Public/mvol",
-            "/home/fulano/Public/mvol/data/dbase/catalog.db",
+            "/home/fulano/Public/cls.mvol",
+            "/home/fulano/Public/cls.mvol/data/dbase/catalog.db",
             "webpca@172.18.30.153",
             "/home/webpca/radar"] == lproc.stdout.splitlines()
 

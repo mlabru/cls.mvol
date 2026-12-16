@@ -85,10 +85,10 @@ if [ -r "${CLS_ENV_FILE}" ]; then set -a; source "${CLS_ENV_FILE}"; set +a; fi
 
 # destino local do rsync (vol_sync.sh), diretório varrido por volScan.py e
 # podado por volPurge.py (vol_register.sh)
-VOL_SYNC_DIR="${VOL_SYNC_DIR:-/mnt/usr.L02/${USER}/radar}"
+VOL_SYNC_DIR="${VOL_SYNC_DIR:-/mnt/eql/files/${USER}/radar}"
 
 # raiz de trabalho dos scripts (logs, locks, temporários, catalog.db)
-VOL_PATH="${VOL_PATH:-/home/${USER}/Public/mvol}"
+VOL_PATH="${VOL_PATH:-/home/${USER}/Public/cls.mvol}"
 
 # logs
 VOL_LOGS="${VOL_PATH}/logs"
