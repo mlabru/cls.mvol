@@ -39,7 +39,7 @@ regras:
 uso:
     python volScan.py <catalog.db> --raw-dir <dir> [--raw-dir <dir>...] [--no-sha1]
 
-2026.dez  mlabru  log no padrão .log/.err (configure_logging): tudo no stdout
+2026.dez  mlabru  log no padrão .log/.err (vol_log.configure_logging): tudo no stdout
                   (volScan.log), WARNING+ também no stderr (volScan.err).
                   Antes o basicConfig escrevia só no stderr: o volScan.log
                   ficava vazio e o .err recebia o log inteiro
@@ -98,7 +98,6 @@ import os
 import pathlib
 import sqlite3
 import sys
-import time
 import typing
 
 # HDF5 (o .mvol GAMIC é um HDF5)
@@ -109,6 +108,7 @@ import cls_common.radar.rd_mvol as mv
 
 # locals
 import cls_common.dbase.vol_dbase as vd
+import vol_log as vl
 
 # < constants >────────────────────────────────────────────────────────────────────────
 
@@ -669,37 +669,11 @@ def main() -> int:
     # ok
     return 0
 
-# -------------------------------------------------------------------------------------
-def configure_logging() -> None:
-    """
-    log em UTC, como o resto do sistema, no padrão .log/.err dos scripts
-    (cls_log): stdout recebe tudo (INFO+) e vai para o volScan.log;
-    stderr recebe só WARNING+ e vai para o volScan.err, que fica com os
-    problemas (junto com qualquer traceback não tratado)
-    """
-    logging.Formatter.converter = time.gmtime
-    l_formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s",
-                                    "%Y/%m/%d %H:%M:%S")
-
-    l_stdout = logging.StreamHandler(sys.stdout)
-    l_stdout.setLevel(logging.INFO)
-
-    l_stderr = logging.StreamHandler(sys.stderr)
-    l_stderr.setLevel(logging.WARNING)
-
-    for l_handler in (l_stdout, l_stderr):
-        l_handler.setFormatter(l_formatter)
-
-    # nível nos handlers, não só no root: módulos importados (rd_mvol,
-    # vol_product_key...) fixam o próprio logger em DEBUG, e sem isso
-    # sairia um trace por arquivo
-    logging.basicConfig(level=logging.INFO, handlers=[l_stdout, l_stderr], force=True)
-
 # ─────────────────────────────────────────────────────────────────────────────────────
 # this is the bootstrap process
 
 if "__main__" == __name__:
-    configure_logging()
+    vl.configure_logging()
 
     # run
     sys.exit(main())

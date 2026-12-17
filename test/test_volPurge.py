@@ -8,6 +8,7 @@ testes unitários de volPurge (retenção dos .mvol): idade pelo horário do
 volume, pendentes (view cappi_pending do nowcast ou status daqui), limite de
 disco, ausentes, sync-dir e dry-run
 
+2026.dez  mlabru  log: INFO no stdout (.log), WARNING+ também no stderr (.err)
 2026.nov  mlabru  limites da guarda de disco (piso de idade, teto por execução)
 2026.nov  mlabru  guarda de disco (--min-free-gb)
 2026.set  mlabru  initial version (Linux/Python)
@@ -386,5 +387,26 @@ def test_args_da_guarda_de_disco(env):
                  ["--retain-days", "7", "--disk-max-gb", "5"]):
         with pytest.raises(SystemExit):
             vp.arg_parse([*lt_base, *llst])
+
+# < log (.log/.err) >──────────────────────────────────────────────────────────────────
+
+def test_log_info_no_stdout_e_avisos_tambem_no_stderr(env, tmp_path):
+    # como o vol_register.sh chama: stdout -> volPurge.log, stderr -> volPurge.err
+    import os
+    import subprocess
+    import sys
+
+    ls_db, lpth_sync, add = env
+    # antigo e fora do sync-dir: candidato que gera um aviso ("não apagado")
+    add(int(time.time()) - 8 * MI_DAY, fpth=tmp_path / "outro" / "CGU-250.mvol")
+
+    l_proc = subprocess.run([sys.executable, str(pathlib.Path(vp.__file__)), ls_db,
+                             "--sync-dir", str(lpth_sync), "--retain-days", "7", "--dry-run"],
+                            capture_output=True, text=True, env=os.environ.copy(), check=True)
+
+    assert "candidatos: 1" in l_proc.stdout
+    assert "candidatos:" not in l_proc.stderr
+    assert "fora do sync-dir" in l_proc.stdout
+    assert "fora do sync-dir" in l_proc.stderr
 
 # < the end >──────────────────────────────────────────────────────────────────────────

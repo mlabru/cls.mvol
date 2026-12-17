@@ -53,6 +53,8 @@ uso:
                        [--dry-run]
     (pelo menos um de --retain-days e --min-free-gb)
 
+2026.dez  mlabru  log no padrão .log/.err (vol_log.configure_logging): antes
+                  o basicConfig escrevia só no stderr (volPurge.log vazio)
 2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
                   comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  limites da guarda de disco: piso de idade (--disk-min-age-hours,
@@ -84,6 +86,7 @@ import time
 
 # locals
 import cls_common.dbase.vol_dbase as vd
+import vol_log as vl
 
 # < constants >────────────────────────────────────────────────────────────────────────
 
@@ -618,11 +621,9 @@ def main(flst_argv: list | None = None) -> int:
 # this is the bootstrap process
 
 if "__main__" == __name__:
-    # logger (horários do log em UTC, como todo o resto do sistema)
-    logging.Formatter.converter = time.gmtime
-    logging.basicConfig(datefmt="%Y/%m/%d %H:%M:%S",
-                        format="%(asctime)s %(levelname)s %(message)s",
-                        level=logging.INFO)
+    # log em UTC: INFO+ no stdout (volPurge.log), WARNING+ também no stderr
+    # (volPurge.err)
+    vl.configure_logging()
 
     # run
     sys.exit(main())
