@@ -13,7 +13,8 @@ fluxo (scan):
      nome e compara com o registro atual no banco para decidir a ação
      (inserir, atualizar, pular ou ignorar -- _decide_action);
   3. fase SEM TRANSAÇÃO: calcula o SHA1 só dos arquivos novos/alterados
-     (é a parte lenta: lê o arquivo inteiro);
+     (é a parte lenta: lê o arquivo inteiro) e confere se o .mvol é um
+     HDF5 legível (check_mvol);
   4. fase de ESCRITA curta: reconfere a ação (o banco pode ter mudado desde
      a fase 2) e grava.
 
@@ -26,11 +27,22 @@ regras:
 - incremental: mesmo fullpath, mesmo filesize e has_mvol=1 = nada mudou,
   pula sem SHA1 (com has_mvol=0 o arquivo voltou: UPDATE, has_mvol=1);
 - um segundo arquivo para um volume já registrado cujo arquivo ainda existe
-  (ex.: cópia "(1)") é ignorado, em vez de alternar entre os dois.
+  (ex.: cópia "(1)") é ignorado, em vez de alternar entre os dois;
+- .mvol ilegível (vazio, sem assinatura HDF5, truncado) é registrado com
+  status FAILED: o nowcast não gasta tentativas de conversão nele, a
+  lacuna dele pode ser interpolada e a retenção não o espera.  Esses
+  arquivos já chegam assim do servidor de origem (~0,4% dos volumes em
+  2026, fechados no meio da gravação); um que depois volte legível (mesmo
+  nome, outro tamanho) é revisto no UPDATE e volta a NEW.
 
 uso:
     python volScan.py <catalog.db> --raw-dir <dir> [--raw-dir <dir>...] [--no-sha1]
 
+2026.dez  mlabru  check_mvol: .mvol novo/alterado ilegível (vazio, sem
+                  assinatura HDF5, truncado) é registrado FAILED, contado em
+                  "invalid".  Antes entrava NEW e o nwcConvert gastava as 3
+                  tentativas, deixando um FAILED que bloqueava a interpolação
+                  daquele horário para sempre (516 casos em 2026.dez)
 2026.nov  mlabru  sem os traces de entrada M_LOG.debug(">> função") (diretiva
                   comum dos projetos cls, 2026-11-25)
 2026.nov  mlabru  escala: caminho rápido na fase 1 (índice fullpath -> tamanho
@@ -74,6 +86,9 @@ import sys
 import time
 import typing
 
+# HDF5 (o .mvol GAMIC é um HDF5)
+import h5py
+
 # radar
 import cls_common.radar.rd_mvol as mv
 
@@ -84,6 +99,9 @@ import cls_common.dbase.vol_dbase as vd
 
 # bloco de leitura para o SHA1 (1 MB, evita carregar o arquivo inteiro)
 MI_SHA1_BLOCK = 1024 * 1024
+
+# assinatura de um arquivo HDF5 (no início, sem user block -- caso do GAMIC)
+MB_HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 
 # ações possíveis para um arquivo encontrado (ver _decide_action)
 CS_ACTION_INSERT = "insert"     # volume ainda não registrado
@@ -120,6 +138,8 @@ class CVolumeCandidate(typing.NamedTuple):
     filesize: int
     # SHA1 hexadecimal (preenchido na fase 2; None se --no-sha1)
     sha1: str | None = None
+    # por que o .mvol é ilegível (check_mvol, fase 2); None = legível
+    invalid_reason: str | None = None
 
 # ─────────────────────────────────────────────────────────────────────────────────────
 def arg_parse():
@@ -170,6 +190,44 @@ def calculate_sha1(fpth_file: pathlib.Path) -> str:
 
     # ok
     return lsha1.hexdigest()
+
+# -------------------------------------------------------------------------------------
+def check_mvol(fpth_file: pathlib.Path) -> str | None:
+    """
+    confere se o .mvol é um HDF5 legível: não vazio, com a assinatura HDF5 no
+    início e com o fim de arquivo que o superbloco declara (o h5py recusa um
+    arquivo truncado).  Não decodifica o volume (isso é do nwcConvert): só
+    pega o arquivo que nenhum leitor abriria
+
+    :param fpth_file: .mvol a conferir
+
+    :raises OSError: erro de E/S ao ler o arquivo (ex.: montagem fora do ar),
+            que não diz nada sobre o arquivo -- quem chama não deve marcá-lo
+            ilegível por isso
+
+    :returns: None se legível, senão o motivo
+    """
+    # leitura direta primeiro: um erro de E/S aqui sobe (não é defeito do arquivo)
+    with open(fpth_file, "rb") as lfh:
+        lb_head = lfh.read(len(MB_HDF5_SIGNATURE))
+
+    if not lb_head:
+        return "arquivo vazio"
+
+    if lb_head != MB_HDF5_SIGNATURE:
+        return "sem assinatura HDF5"
+
+    try:
+        with h5py.File(fpth_file, "r"):
+            pass
+
+    # o h5py levanta OSError para HDF5 corrompido (ex.: "truncated file:
+    # eof = ..."); a E/S do arquivo já foi provada pela leitura acima
+    except OSError as lerr:
+        return f"HDF5 ilegível: {lerr}"
+
+    # ok
+    return None
 
 # -------------------------------------------------------------------------------------
 def list_mvol_files(flst_dirs: list) -> list:
@@ -377,24 +435,24 @@ def _collect_candidates(fs_dbase_path: str, flst_files: list, fdct_count: dict) 
 def _compute_sha1_for_candidates(flst_candidates: list, fb_sha1: bool,
                                  fdct_count: dict) -> list:
     """
-    fase 2 (fora de qualquer transação): calcula o SHA1 de cada candidato.
-    um arquivo que não puder ser lido sai da lista (conta como ignorado)
+    fase 2 (fora de qualquer transação): calcula o SHA1 de cada candidato e
+    confere se o .mvol é legível (check_mvol).  um arquivo que não puder ser
+    lido (erro de E/S) sai da lista (conta como ignorado); um ilegível segue,
+    com invalid_reason, para ser gravado FAILED
 
     :param flst_candidates: lista de CVolumeCandidate
     :param fb_sha1: False = não calcula (sha1 fica None)
     :param fdct_count: contadores, atualizados aqui
 
-    :returns: lista de CVolumeCandidate com sha1 preenchido
+    :returns: lista de CVolumeCandidate com sha1 e invalid_reason preenchidos
     """
-    # sem SHA1: os candidatos seguem como estão (sha1=None)
-    if not fb_sha1:
-        return list(flst_candidates)
-
     llst_ready = []
 
     for lcandidate in flst_candidates:
         try:
-            ls_sha1 = calculate_sha1(lcandidate.file_path)
+            # sem SHA1 (--no-sha1): sha1 fica None
+            ls_sha1 = calculate_sha1(lcandidate.file_path) if fb_sha1 else None
+            ls_invalid = check_mvol(lcandidate.file_path)
 
         # erro ao ler este arquivo: loga e segue com os demais
         except Exception as lerr:
@@ -404,7 +462,12 @@ def _compute_sha1_for_candidates(flst_candidates: list, fb_sha1: bool,
             # next
             continue
 
-        llst_ready.append(lcandidate._replace(sha1=ls_sha1))
+        if ls_invalid is not None:
+            # logger
+            M_LOG.warning(".mvol ilegível, registrado FAILED: %s (%s)",
+                          lcandidate.file_path.name, ls_invalid)
+
+        llst_ready.append(lcandidate._replace(sha1=ls_sha1, invalid_reason=ls_invalid))
 
     # ok
     return llst_ready
@@ -441,9 +504,15 @@ def _write_candidates(fs_dbase_path: str, flst_candidates: list, fdct_count: dic
                 # next
                 continue
 
+            lb_valid = lcandidate.invalid_reason is None
+
+            if not lb_valid:
+                fdct_count["invalid"] += 1
+
             if CS_ACTION_INSERT == ls_action:
                 ldb.insert_volume(lcandidate.radar, lcandidate.alcance, lcandidate.timestamp,
-                                  lcandidate.fullpath, lcandidate.filesize, lcandidate.sha1)
+                                  lcandidate.fullpath, lcandidate.filesize, lcandidate.sha1,
+                                  fb_valid=lb_valid)
                 # logger
                 M_LOG.info("novo volume: %s %d %d",
                            lcandidate.radar, lcandidate.alcance, lcandidate.timestamp)
@@ -453,7 +522,8 @@ def _write_candidates(fs_dbase_path: str, flst_candidates: list, fdct_count: dic
 
             # CS_ACTION_UPDATE
             ldb.update_volume(lcandidate.radar, lcandidate.alcance, lcandidate.timestamp,
-                              lcandidate.fullpath, lcandidate.filesize, lcandidate.sha1)
+                              lcandidate.fullpath, lcandidate.filesize, lcandidate.sha1,
+                              fb_valid=lb_valid)
             fdct_count["updated"] += 1
 
 # -------------------------------------------------------------------------------------
@@ -468,9 +538,11 @@ def scan(fs_dbase_path: str, flst_dirs: list, fb_sha1: bool = True) -> dict:
 
     :raises sqlite3.Error: falha de banco (nada da fase 3 é gravado)
 
-    :returns: contadores {"inserted", "updated", "skipped", "ignored"}
+    :returns: contadores {"inserted", "updated", "skipped", "ignored", "invalid"};
+              "invalid" conta os inseridos/atualizados com .mvol ilegível
+              (que também entram em "inserted"/"updated")
     """
-    ldct_count = {"inserted": 0, "updated": 0, "skipped": 0, "ignored": 0}
+    ldct_count = {"inserted": 0, "updated": 0, "skipped": 0, "ignored": 0, "invalid": 0}
 
     llst_files = list_mvol_files(flst_dirs)
 
@@ -488,7 +560,8 @@ def scan(fs_dbase_path: str, flst_dirs: list, fb_sha1: bool = True) -> dict:
 
     # logger
     M_LOG.info("inseridos: %(inserted)d  atualizados: %(updated)d  "
-               "pulados: %(skipped)d  ignorados: %(ignored)d", ldct_count)
+               "pulados: %(skipped)d  ignorados: %(ignored)d  "
+               "ilegíveis: %(invalid)d", ldct_count)
 
     # ok
     return ldct_count
