@@ -7,6 +7,7 @@ test_volScan
 testes unitários de volScan (registro dos .mvol na tabela volumes:
 timestamp UTC, varredura incremental, nomes inválidos)
 
+2026.dez  mlabru  log: INFO no stdout (.log), WARNING+ também no stderr (.err)
 2026.dez  mlabru  listagem por os.scandir: symlinks como o rglob, nenhum stat na fase 1
 2026.dez  mlabru  .mvol ilegível (check_mvol): vazio, sem assinatura, truncado -> FAILED
 2026.nov  mlabru  caminho rápido (escala): inalterado pulado, symlinks
@@ -433,5 +434,28 @@ def test_scan_erro_de_es_no_check_nao_marca_failed(tmp_path, monkeypatch):
 
     with vd.transaction(ls_db) as ldb:
         assert [] == ldb.cursor.execute("SELECT * FROM volumes").fetchall()
+
+# < log (.log/.err) >──────────────────────────────────────────────────────────────────
+
+def test_log_info_no_stdout_e_avisos_tambem_no_stderr(tmp_path):
+    # como o vol_register.sh chama: stdout -> volScan.log, stderr -> volScan.err
+    import os
+    import subprocess
+    import sys
+
+    lpth_raw = _tree(tmp_path)
+    lpth_app = pathlib.Path(vs.__file__)
+
+    l_proc = subprocess.run([sys.executable, str(lpth_app), str(tmp_path / "catalog.db"),
+                             "--raw-dir", str(lpth_raw)],
+                            capture_output=True, text=True, env=os.environ.copy(), check=True)
+
+    # resumo (INFO) só no stdout; o .mvol ilegível (WARNING) nos dois
+    assert "inseridos: 2" in l_proc.stdout
+    assert "inseridos:" not in l_proc.stderr
+    assert ".mvol ilegível" in l_proc.stdout
+    assert ".mvol ilegível" in l_proc.stderr
+    # nada de DEBUG dos módulos importados
+    assert " DEBUG " not in l_proc.stdout + l_proc.stderr
 
 # < the end >──────────────────────────────────────────────────────────────────────────

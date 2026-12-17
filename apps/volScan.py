@@ -39,6 +39,10 @@ regras:
 uso:
     python volScan.py <catalog.db> --raw-dir <dir> [--raw-dir <dir>...] [--no-sha1]
 
+2026.dez  mlabru  log no padrão .log/.err (configure_logging): tudo no stdout
+                  (volScan.log), WARNING+ também no stderr (volScan.err).
+                  Antes o basicConfig escrevia só no stderr: o volScan.log
+                  ficava vazio e o .err recebia o log inteiro
 2026.dez  mlabru  listagem por os.scandir com o stat durante a leitura de cada
                   diretório (list_mvol_files -> CMvolFile), no lugar de rglob
                   e depois lstat+stat por arquivo.  No NFS (/mnt/eql) o
@@ -665,18 +669,37 @@ def main() -> int:
     # ok
     return 0
 
+# -------------------------------------------------------------------------------------
+def configure_logging() -> None:
+    """
+    log em UTC, como o resto do sistema, no padrão .log/.err dos scripts
+    (cls_log): stdout recebe tudo (INFO+) e vai para o volScan.log;
+    stderr recebe só WARNING+ e vai para o volScan.err, que fica com os
+    problemas (junto com qualquer traceback não tratado)
+    """
+    logging.Formatter.converter = time.gmtime
+    l_formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s",
+                                    "%Y/%m/%d %H:%M:%S")
+
+    l_stdout = logging.StreamHandler(sys.stdout)
+    l_stdout.setLevel(logging.INFO)
+
+    l_stderr = logging.StreamHandler(sys.stderr)
+    l_stderr.setLevel(logging.WARNING)
+
+    for l_handler in (l_stdout, l_stderr):
+        l_handler.setFormatter(l_formatter)
+
+    # nível nos handlers, não só no root: módulos importados (rd_mvol,
+    # vol_product_key...) fixam o próprio logger em DEBUG, e sem isso
+    # sairia um trace por arquivo
+    logging.basicConfig(level=logging.INFO, handlers=[l_stdout, l_stderr], force=True)
+
 # ─────────────────────────────────────────────────────────────────────────────────────
 # this is the bootstrap process
 
 if "__main__" == __name__:
-    # logger (horários do log em UTC, como todo o resto do sistema)
-    logging.Formatter.converter = time.gmtime
-    logging.basicConfig(datefmt="%Y/%m/%d %H:%M:%S",
-                        format="%(asctime)s %(levelname)s %(message)s",
-                        level=logging.INFO)
-    # módulos importados (rd_mvol, vol_product_key...) fixam o próprio logger
-    # em DEBUG; limita o handler a INFO para não logar um trace por arquivo
-    logging.root.handlers[0].setLevel(logging.INFO)
+    configure_logging()
 
     # run
     sys.exit(main())
