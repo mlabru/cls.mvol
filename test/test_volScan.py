@@ -7,6 +7,7 @@ test_volScan
 testes unitários de volScan (registro dos .mvol na tabela volumes:
 timestamp UTC, varredura incremental, nomes inválidos)
 
+2026.dez  mlabru  listagem por os.scandir: symlinks como o rglob, nenhum stat na fase 1
 2026.dez  mlabru  .mvol ilegível (check_mvol): vazio, sem assinatura, truncado -> FAILED
 2026.nov  mlabru  caminho rápido (escala): inalterado pulado, symlinks
 2026.nov  mlabru  arquivo devolvido com has_mvol=0 volta a has_mvol=1
@@ -17,6 +18,7 @@ timestamp UTC, varredura incremental, nomes inválidos)
 
 # python library
 import datetime
+import pathlib
 import sqlite3
 
 # model
@@ -253,6 +255,57 @@ def test_arquivo_symlink_grava_o_destino(tmp_path):
     assert [str(lpth_real.resolve())] == _fullpaths(ls_db)
     assert 1 == vs.scan(ls_db, [tmp_path / "raw"])["skipped"]
 
+
+# < listagem (os.scandir) >────────────────────────────────────────────────────────────
+
+def test_listagem_nao_segue_diretorio_symlink_e_lista_symlink_quebrado(tmp_path):
+    # mesmo comportamento do rglob de antes: diretório que é link não é
+    # percorrido; link quebrado aparece, com o erro do stat
+    lpth_raiz = tmp_path / "raw"
+    (lpth_raiz / "a").mkdir(parents=True)
+    (tmp_path / "fora").mkdir()
+    (tmp_path / "fora" / "X.mvol").write_bytes(b"x")
+    (lpth_raiz / "a" / "Y.mvol").write_bytes(b"yy")
+    (lpth_raiz / "link").symlink_to(tmp_path / "fora", target_is_directory=True)
+    (lpth_raiz / "a" / "Z.mvol").symlink_to(tmp_path / "nao_existe.mvol")
+
+    llst = vs.list_mvol_files([lpth_raiz])
+
+    assert ["Y.mvol", "Z.mvol"] == [l.file_path.name for l in llst]
+    assert (2, None) == (llst[0].filesize, llst[0].error)
+    assert llst[1].filesize is None and isinstance(llst[1].error, OSError)
+
+# -------------------------------------------------------------------------------------
+def test_symlink_quebrado_conta_como_ignorado(tmp_path):
+    ls_db = str(tmp_path / "catalog.db")
+    lpth_raw = _tree(tmp_path)
+    (lpth_raw / "Cangucu" / "250" / "CGU-250--2026-06-15--14-10-22.mvol").symlink_to(
+        tmp_path / "nao_existe.mvol")
+
+    ldct = vs.scan(ls_db, [lpth_raw])
+
+    # o quebrado se soma ao "lixo.mvol" nos ignorados; os outros entram
+    assert (2, 2) == (ldct["inserted"], ldct["ignored"])
+
+# -------------------------------------------------------------------------------------
+def test_fase1_nao_faz_stat(tmp_path, monkeypatch):
+    # o tamanho vem da listagem (stat intercalado com o scandir): a fase 1
+    # não pode voltar a fazer stat por arquivo -- no NFS era o que custava
+    ls_db = str(tmp_path / "catalog.db")
+    lpth_raw = _tree(tmp_path)
+    vs.scan(ls_db, [lpth_raw])
+
+    llst_files = vs.list_mvol_files([lpth_raw])
+
+    def sem_stat(*fargs, **fkwargs):
+        raise AssertionError("stat na fase 1")
+
+    monkeypatch.setattr(pathlib.Path, "stat", sem_stat)
+    monkeypatch.setattr(pathlib.Path, "is_symlink", sem_stat)
+
+    ldct = {"inserted": 0, "updated": 0, "skipped": 0, "ignored": 0, "invalid": 0}
+    assert [] == vs._collect_candidates(ls_db, llst_files, ldct)
+    assert (2, 1) == (ldct["skipped"], ldct["ignored"])
 
 # < .mvol ilegível (check_mvol) >──────────────────────────────────────────────────────
 

@@ -8,7 +8,8 @@ varre os diretórios de .mvol sincronizados (vol_sync.sh) e registra/atualiza
 cada volume na tabela volumes do catalog.db compartilhado (vol_dbase).
 
 fluxo (scan):
-  1. lista os *.mvol de cada --raw-dir (list_mvol_files);
+  1. lista os *.mvol de cada --raw-dir, já com caminho canônico e tamanho
+     (list_mvol_files: os.scandir com o stat no meio da leitura do diretório);
   2. fase de LEITURA: para cada arquivo, extrai radar/alcance/timestamp do
      nome e compara com o registro atual no banco para decidir a ação
      (inserir, atualizar, pular ou ignorar -- _decide_action);
@@ -38,6 +39,15 @@ regras:
 uso:
     python volScan.py <catalog.db> --raw-dir <dir> [--raw-dir <dir>...] [--no-sha1]
 
+2026.dez  mlabru  listagem por os.scandir com o stat durante a leitura de cada
+                  diretório (list_mvol_files -> CMvolFile), no lugar de rglob
+                  e depois lstat+stat por arquivo.  No NFS (/mnt/eql) o
+                  cliente só traz os atributos em lote (READDIRPLUS) quando o
+                  stat vem intercalado com a leitura do diretório; na ordem
+                  antiga eram 2 idas ao servidor por arquivo: 272 mil
+                  arquivos, fase 1 ~135 s e a rodada (~2m13s) maior que o
+                  intervalo do cron (2 min), que pulava uma rodada sim, outra
+                  não.  Medido: 40 mil arquivos, 20,4 s -> 1,5 s
 2026.dez  mlabru  check_mvol: .mvol novo/alterado ilegível (vazio, sem
                   assinatura HDF5, truncado) é registrado FAILED, contado em
                   "invalid".  Antes entrava NEW e o nwcConvert gastava as 3
@@ -80,6 +90,7 @@ uso:
 import argparse
 import hashlib
 import logging
+import os
 import pathlib
 import sqlite3
 import sys
@@ -140,6 +151,23 @@ class CVolumeCandidate(typing.NamedTuple):
     sha1: str | None = None
     # por que o .mvol é ilegível (check_mvol, fase 2); None = legível
     invalid_reason: str | None = None
+
+# < CMvolFile >────────────────────────────────────────────────────────────────────────
+
+class CMvolFile(typing.NamedTuple):
+    """
+    um *.mvol da listagem (list_mvol_files), com o que a fase 1 precisa,
+    obtido sem nenhum stat além do feito durante a leitura do diretório
+    """
+    # caminho como listado (a partir da raiz resolvida)
+    file_path: pathlib.Path
+    # caminho canônico, como é gravado em volumes.fullpath (destino, se o
+    # próprio arquivo é symlink)
+    fullpath: str
+    # tamanho em bytes (do destino, se symlink); None se o stat falhou
+    filesize: int | None
+    # erro do stat (ex.: symlink quebrado, arquivo que sumiu); None = ok
+    error: OSError | None = None
 
 # ─────────────────────────────────────────────────────────────────────────────────────
 def arg_parse():
@@ -230,16 +258,70 @@ def check_mvol(fpth_file: pathlib.Path) -> str | None:
     return None
 
 # -------------------------------------------------------------------------------------
+def _scan_dir(fs_dir: str, flst_out: list) -> None:
+    """
+    acrescenta a flst_out os *.mvol de fs_dir e dos subdiretórios (sem descer
+    em diretório que seja symlink, como o rglob de antes).  O stat de cada
+    arquivo é feito DENTRO da iteração do scandir: intercalado com a leitura
+    do diretório, o cliente NFS passa a pedir os atributos junto com os nomes
+    (READDIRPLUS), em lote; feito depois, é uma ida ao servidor por arquivo.
+    O symlink é reconhecido pelo tipo que a própria listagem dá (d_type),
+    sem lstat
+
+    :param fs_dir: diretório (já canônico)
+    :param flst_out: lista de CMvolFile, atualizada aqui
+    """
+    llst_subdirs = []
+
+    with os.scandir(fs_dir) as l_it:
+        for l_entry in l_it:
+            # temporários do rsync (".<nome>.XXXXXX") não terminam em .mvol
+            if not l_entry.name.endswith(".mvol"):
+                if l_entry.is_dir(follow_symlinks=False):
+                    llst_subdirs.append(l_entry.path)
+
+                # next
+                continue
+
+            if l_entry.is_dir(follow_symlinks=False):
+                llst_subdirs.append(l_entry.path)
+                # next
+                continue
+
+            lpth_file = pathlib.Path(l_entry.path)
+
+            try:
+                # symlink: tamanho e caminho do destino (como o resolve() e o
+                # stat() de antes)
+                li_filesize = l_entry.stat().st_size
+
+                if l_entry.is_symlink():
+                    ls_fullpath = str(lpth_file.resolve())
+
+                else:
+                    ls_fullpath = l_entry.path
+
+                flst_out.append(CMvolFile(lpth_file, ls_fullpath, li_filesize))
+
+            # symlink quebrado, arquivo que sumiu no meio: a fase 1 loga e conta
+            except OSError as lerr:
+                flst_out.append(CMvolFile(lpth_file, l_entry.path, None, lerr))
+
+    for ls_subdir in llst_subdirs:
+        _scan_dir(ls_subdir, flst_out)
+
+# -------------------------------------------------------------------------------------
 def list_mvol_files(flst_dirs: list) -> list:
     """
     procura recursivamente os *.mvol em cada diretório existente, em ordem
-    determinística.  os temporários do rsync (".<nome>.XXXXXX") não terminam
-    em .mvol e ficam de fora
+    determinística, já com caminho canônico e tamanho (_scan_dir).  os
+    temporários do rsync (".<nome>.XXXXXX") não terminam em .mvol e ficam
+    de fora
 
     :param flst_dirs: lista de pathlib.Path a varrer; diretório inexistente
                       só gera um aviso
 
-    :returns: lista de pathlib.Path
+    :returns: lista de CMvolFile
     """
     llst_files = []
 
@@ -251,11 +333,15 @@ def list_mvol_files(flst_dirs: list) -> list:
             # next
             continue
 
-        # busca recursiva a partir da raiz já resolvida: os caminhos saem
-        # canônicos sem um resolve() por arquivo (ver _canonical_path).
-        # Ordem determinística pela string do caminho -- comparar objetos
+        llst_dir_files = []
+
+        # a partir da raiz já resolvida, os caminhos saem canônicos sem um
+        # resolve() por arquivo (só o arquivo que é ele próprio symlink)
+        _scan_dir(str(lpth_dir.resolve()), llst_dir_files)
+
+        # ordem determinística pela string do caminho -- comparar objetos
         # Path é ~10x mais caro, e com 200 mil arquivos isso pesava
-        llst_dir_files = sorted(lpth_dir.resolve().rglob("*.mvol"), key=str)
+        llst_dir_files.sort(key=lambda l_file: str(l_file.file_path))
 
         # logger
         M_LOG.info("arquivo(s) .mvol em %s: %d", lpth_dir, len(llst_dir_files))
@@ -266,21 +352,6 @@ def list_mvol_files(flst_dirs: list) -> list:
     return llst_files
 
 # -------------------------------------------------------------------------------------
-def _canonical_path(fpth_file: pathlib.Path) -> str:
-    """
-    caminho absoluto canônico, como é gravado em volumes.fullpath.  A
-    listagem já parte da raiz resolvida, então só um arquivo que seja ele
-    próprio symlink precisa de resolve() (um lstat, em vez de um por
-    componente do caminho)
-    """
-    if fpth_file.is_symlink():
-        # ok
-        return str(fpth_file.resolve())
-
-    # ok
-    return str(fpth_file)
-
-# -------------------------------------------------------------------------------------
 def _read_mvol_identity(fpth_file: pathlib.Path, fs_fullpath: str,
                         fi_filesize: int) -> CVolumeCandidate | None:
     """
@@ -288,7 +359,7 @@ def _read_mvol_identity(fpth_file: pathlib.Path, fs_fullpath: str,
     horário UTC)
 
     :param fpth_file: .mvol encontrado
-    :param fs_fullpath: caminho canônico (_canonical_path)
+    :param fs_fullpath: caminho canônico (CMvolFile.fullpath)
     :param fi_filesize: tamanho em bytes
 
     :returns: CVolumeCandidate (sem SHA1), ou None se o nome não seguir o
@@ -365,7 +436,7 @@ def _collect_candidates(fs_dbase_path: str, flst_files: list, fdct_count: dict) 
     gravado.  arquivos pulados/ignorados só incrementam fdct_count
 
     :param fs_dbase_path: caminho do catalog.db
-    :param flst_files: arquivos .mvol encontrados
+    :param flst_files: arquivos .mvol encontrados (CMvolFile, list_mvol_files)
     :param fdct_count: contadores, atualizados aqui
 
     :raises sqlite3.Error: falha de banco interrompe a varredura
@@ -382,17 +453,21 @@ def _collect_candidates(fs_dbase_path: str, flst_files: list, fdct_count: dict) 
         # banco por arquivo -- é o caso de quase todo arquivo a cada execução
         ldct_present = ldb.present_files()
 
-        for lpth_file in flst_files:
-            try:
-                ls_fullpath = _canonical_path(lpth_file)
-                li_filesize = lpth_file.stat().st_size
+        for l_file in flst_files:
+            lpth_file = l_file.file_path
 
-                if ldct_present.get(ls_fullpath) == li_filesize:
+            try:
+                # o stat da listagem falhou (symlink quebrado, arquivo sumiu)
+                if l_file.error is not None:
+                    raise l_file.error
+
+                # caminho e tamanho já vêm da listagem: nenhum stat aqui
+                if ldct_present.get(l_file.fullpath) == l_file.filesize:
                     fdct_count["skipped"] += 1
                     # next
                     continue
 
-                lcandidate = _read_mvol_identity(lpth_file, ls_fullpath, li_filesize)
+                lcandidate = _read_mvol_identity(lpth_file, l_file.fullpath, l_file.filesize)
 
             # erro inesperado num arquivo específico (ex.: sumiu no meio da
             # varredura): loga e segue.  o banco não é acessado dentro deste
